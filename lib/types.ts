@@ -1,17 +1,3 @@
-export type KeyConcept = {
-  term: string;
-  definition: string;
-};
-
-export type QuizQuestion = {
-  question: string;
-  options: string[];
-  answerIndex: number;
-  explanation: string;
-};
-
-export type StudyPack = {
-  summary: string;
-  keyConcepts: KeyConcept[];
-  quiz: QuizQuestion[];
-};
+// Re-export the Zod-inferred types so lib/schema.ts stays the single source of
+// truth and client components never need to import Zod at runtime.
+export type { KeyConcept, QuizQuestion, StudyPack } from "./schema";

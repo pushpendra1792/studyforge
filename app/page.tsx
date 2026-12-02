@@ -1,55 +1,27 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { ConceptList } from "@/components/ConceptList";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/ErrorState";
 import { Header } from "@/components/Header";
 import { LoadingState } from "@/components/LoadingState";
-import { NotesForm } from "@/components/NotesForm";
+import { MIN_NOTES_LENGTH, NotesForm } from "@/components/NotesForm";
 import { QuizCard } from "@/components/QuizCard";
 import { SummaryCard } from "@/components/SummaryCard";
-import { MOCK_STUDY_PACK } from "@/lib/mock-study-pack";
-import type { StudyPack } from "@/lib/types";
-
-const MOCK_DELAY_MS = 1000;
+import { useStudyPack } from "@/hooks/useStudyPack";
 
 export default function Home() {
   const [notes, setNotes] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [studyPack, setStudyPack] = useState<StudyPack | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [packKey, setPackKey] = useState(0);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) {
-        clearTimeout(timerRef.current);
-      }
-    };
-  }, []);
+  const { state, generate } = useStudyPack();
 
   function handleGenerate() {
-    if (isLoading || notes.trim().length === 0) {
+    if (state.status === "loading" || notes.trim().length < MIN_NOTES_LENGTH) {
       return;
     }
 
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-    }
-
-    setIsLoading(true);
-    setError(null);
-    setStudyPack(null);
-
-    timerRef.current = setTimeout(() => {
-      setStudyPack(MOCK_STUDY_PACK);
-      setPackKey((value) => value + 1);
-      setIsLoading(false);
-      timerRef.current = null;
-    }, MOCK_DELAY_MS);
+    void generate(notes);
   }
 
   return (
@@ -92,7 +64,7 @@ export default function Home() {
                 value={notes}
                 onChange={setNotes}
                 onSubmit={handleGenerate}
-                isLoading={isLoading}
+                isLoading={state.status === "loading"}
               />
             </div>
           </section>
@@ -106,24 +78,24 @@ export default function Home() {
                 Your study pack
               </h2>
               <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800">
-                Mock preview
+                AI generated
               </span>
             </div>
 
             <p className="sr-only" role="status" aria-live="polite">
-              {studyPack ? "Study pack ready." : ""}
+              {state.status === "success" ? "Study pack ready." : ""}
             </p>
 
             <div className="mt-4">
-              {isLoading ? (
+              {state.status === "loading" ? (
                 <LoadingState />
-              ) : error ? (
-                <ErrorState message={error} />
-              ) : studyPack ? (
+              ) : state.status === "error" ? (
+                <ErrorState message={state.message} />
+              ) : state.status === "success" ? (
                 <div className="space-y-5">
-                  <SummaryCard summary={studyPack.summary} />
-                  <ConceptList concepts={studyPack.keyConcepts} />
-                  <QuizCard key={packKey} quiz={studyPack.quiz} />
+                  <SummaryCard summary={state.data.summary} />
+                  <ConceptList concepts={state.data.keyConcepts} />
+                  <QuizCard key={state.requestId} quiz={state.data.quiz} />
                 </div>
               ) : (
                 <EmptyState />
@@ -135,7 +107,7 @@ export default function Home() {
 
       <footer className="border-t border-zinc-200 bg-white py-6">
         <div className="mx-auto w-full max-w-6xl px-4 text-sm text-zinc-600 sm:px-6 lg:px-8">
-          StudyForge is showing mock data. No AI requests are made yet.
+          AI-generated content can be inaccurate. Review it before studying.
         </div>
       </footer>
     </>

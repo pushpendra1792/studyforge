@@ -2,7 +2,8 @@
 
 import { useId, type FormEvent } from "react";
 
-export const MAX_NOTES_LENGTH = 2000;
+export const MIN_NOTES_LENGTH = 50;
+export const MAX_NOTES_LENGTH = 6000;
 
 type NotesFormProps = {
   value: string;
@@ -21,7 +22,8 @@ export function NotesForm({
   const hintId = useId();
   const counterId = useId();
 
-  const canSubmit = value.trim().length > 0 && !isLoading;
+  const canSubmit =
+    value.trim().length >= MIN_NOTES_LENGTH && !isLoading;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -42,7 +44,7 @@ export function NotesForm({
         Study notes or topic
       </label>
       <p id={hintId} className="text-sm leading-6 text-zinc-600">
-        Paste your notes or type a topic. Up to 2,000 characters.
+        Paste your notes or type a topic. Between 50 and 6,000 characters.
       </p>
       <textarea
         id={textareaId}
