@@ -13,8 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "StudyForge",
-  description: "Turn study notes into structured summaries, key concepts, and quizzes.",
+  title: "StudyForge — Turn notes into study packs",
+  description:
+    "Generate a concise summary, key concepts, and a five-question multiple-choice quiz with explanations from your study notes.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
