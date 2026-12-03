@@ -21,6 +21,8 @@ export const runtime = "nodejs";
 // Keep this in sync with SERVER_BUDGET_MS in lib/timeouts.ts. It leaves room
 // for a primary attempt, one fallback attempt, and the route's single
 // validation retry before the platform kills the handler.
+// Vercel enforces maxDuration per plan, and Hobby caps are lower than Pro.
+// Confirm that 60 seconds is allowed on your Vercel plan before deploying.
 export const maxDuration = 60;
 
 const GenerateRequestSchema = z.object({

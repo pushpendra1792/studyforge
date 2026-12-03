@@ -9,6 +9,7 @@ import { Header } from "@/components/Header";
 import { LoadingState } from "@/components/LoadingState";
 import { MIN_NOTES_LENGTH, NotesForm } from "@/components/NotesForm";
 import { QuizCard } from "@/components/QuizCard";
+import { SiteFooter } from "@/components/SiteFooter";
 import { SummaryCard } from "@/components/SummaryCard";
 import { useStudyPack } from "@/hooks/useStudyPack";
 import { SAMPLE_NOTES } from "@/lib/sampleNotes";
@@ -133,11 +134,7 @@ export default function Home() {
         </div>
       </main>
 
-      <footer className="border-t border-zinc-200 bg-white py-6">
-        <div className="mx-auto w-full max-w-6xl px-4 text-sm text-zinc-600 sm:px-6 lg:px-8">
-          AI-generated content can be inaccurate. Review it before studying.
-        </div>
-      </footer>
+      <SiteFooter />
     </>
   );
 }
