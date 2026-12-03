@@ -24,4 +24,8 @@ describe("security headers", () => {
     // CSP is intentionally deferred until a nonce/hash setup is verified.
     expect(headers.has("Content-Security-Policy")).toBe(false);
   });
+
+  it("inlines Tailwind CSS to avoid a render-blocking request", () => {
+    expect(nextConfig.experimental?.inlineCss).toBe(true);
+  });
 });

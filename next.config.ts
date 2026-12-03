@@ -12,6 +12,11 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  experimental: {
+    // Tailwind emits small atomic CSS, so inlining it removes the
+    // render-blocking stylesheet request on the first visit.
+    inlineCss: true,
+  },
   // Cache Components requires the Node.js runtime but forbids the explicit
   // `runtime = "nodejs"` route segment config used by app/api/generate.
   turbopack: {

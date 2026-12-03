@@ -1,14 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { z } from "zod";
 
 import {
   getUserMessage,
   isErrorCode,
   type ErrorCode,
 } from "@/lib/errors";
-import { StudyPackSchema } from "@/lib/schema";
 import { CLIENT_TIMEOUT_MS } from "@/lib/timeouts";
 import type { StudyPack } from "@/lib/types";
 
@@ -25,12 +23,31 @@ export type StudyPackState =
       requestId: number;
     };
 
-const ErrorResponseSchema = z.object({
-  error: z.object({
-    code: z.string(),
-    message: z.string(),
-  }),
-});
+type ErrorResponse = {
+  error: {
+    code: string;
+    message: string;
+  };
+};
+
+// A hand-written guard keeps Zod out of the initial client bundle. The error
+// body only needs two strings, and the full study pack schema is imported on
+// demand after a successful response.
+function isErrorResponse(value: unknown): value is ErrorResponse {
+  if (typeof value !== "object" || value === null || !("error" in value)) {
+    return false;
+  }
+
+  const { error } = value as { error: unknown };
+
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+
+  const { code, message } = error as { code?: unknown; message?: unknown };
+
+  return typeof code === "string" && typeof message === "string";
+}
 
 const OFFLINE_MESSAGE =
   "You appear to be offline. Check your connection and try again.";
@@ -131,10 +148,9 @@ export function useStudyPack() {
       }
 
       if (!response.ok) {
-        const parsedError = ErrorResponseSchema.safeParse(payload);
         const code =
-          parsedError.success && isErrorCode(parsedError.data.error.code)
-            ? parsedError.data.error.code
+          isErrorResponse(payload) && isErrorCode(payload.error.code)
+            ? payload.error.code
             : "UNKNOWN";
 
         setState(
@@ -145,6 +161,15 @@ export function useStudyPack() {
             code === "RATE_LIMITED" ? retryAfterSeconds : null,
           ),
         );
+        return;
+      }
+
+      // Load Zod and the schema only after a successful response. They are
+      // not needed for first paint, so keeping them out of the initial
+      // bundle reduces unused JavaScript and main-thread work.
+      const { StudyPackSchema } = await import("@/lib/schema");
+
+      if (controller.signal.aborted || activeRequest.current !== controller) {
         return;
       }
 
