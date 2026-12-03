@@ -18,9 +18,10 @@ import { buildPrompt } from "@/lib/prompt";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
-// Leave room for a primary attempt, one fallback attempt, and the route's
-// single validation retry before the platform kills the handler.
-export const maxDuration = 300;
+// Keep this in sync with SERVER_BUDGET_MS in lib/timeouts.ts. It leaves room
+// for a primary attempt, one fallback attempt, and the route's single
+// validation retry before the platform kills the handler.
+export const maxDuration = 60;
 
 const GenerateRequestSchema = z.object({
   notes: z.string().trim().min(50).max(6000),

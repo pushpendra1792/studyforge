@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-const DEFAULT_TIMEOUT_MS = 60_000;
+import { DEFAULT_LLM_TIMEOUT_MS } from "@/lib/timeouts";
+
 const ANTHROPIC_VERSION = "2023-06-01";
 const MAX_TOKENS = 2500;
 
@@ -91,7 +92,7 @@ function readTimeoutMs(): number {
   const raw = process.env.LLM_TIMEOUT_MS?.trim();
 
   if (!raw) {
-    return DEFAULT_TIMEOUT_MS;
+    return DEFAULT_LLM_TIMEOUT_MS;
   }
 
   const value = Number(raw);

@@ -9,6 +9,7 @@ import {
   type ErrorCode,
 } from "@/lib/errors";
 import { StudyPackSchema } from "@/lib/schema";
+import { CLIENT_TIMEOUT_MS } from "@/lib/timeouts";
 import type { StudyPack } from "@/lib/types";
 
 export type StudyPackState =
@@ -30,11 +31,6 @@ const ErrorResponseSchema = z.object({
     message: z.string(),
   }),
 });
-
-// The route may legitimately take up to 300 seconds (primary + fallback +
-// one validation retry). Stay just above that budget so the server's own
-// timeout and cleanup always win over the client abort.
-const CLIENT_TIMEOUT_MS = 305_000;
 
 const OFFLINE_MESSAGE =
   "You appear to be offline. Check your connection and try again.";

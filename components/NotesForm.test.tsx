@@ -7,6 +7,7 @@ import {
   MIN_NOTES_LENGTH,
   NotesForm,
 } from "@/components/NotesForm";
+import { axe } from "@/test-utils/axe";
 
 function Harness({ onSubmit = vi.fn() }: { onSubmit?: () => void }) {
   const [value, setValue] = useState("");
@@ -106,6 +107,12 @@ describe("NotesForm", () => {
     expect(
       screen.getByRole("button", { name: /generate study pack/i }),
     ).toBeEnabled();
+  });
+
+  it("has no WCAG 2.1 A/AA violations", async () => {
+    const { container } = render(<Harness />);
+
+    expect(await axe(container)).toHaveNoViolations();
   });
 
   it("keeps pasted HTML and Markdown as literal text", () => {

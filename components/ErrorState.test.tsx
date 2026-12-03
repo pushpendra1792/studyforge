@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ErrorState } from "@/components/ErrorState";
+import { axe } from "@/test-utils/axe";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -44,6 +45,18 @@ describe("ErrorState", () => {
     );
 
     expect(onUseSample).toHaveBeenCalledTimes(1);
+  });
+
+  it("has no WCAG 2.1 A/AA violations", async () => {
+    const { container } = render(
+      <ErrorState
+        code="TIMEOUT"
+        onRetry={vi.fn()}
+        onUseSample={vi.fn()}
+      />,
+    );
+
+    expect(await axe(container)).toHaveNoViolations();
   });
 
   it("counts down rate-limit retries and re-enables the retry button", () => {
