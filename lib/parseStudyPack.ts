@@ -7,7 +7,8 @@ export type ParseStudyPackResult =
   | { ok: true; data: StudyPack }
   | { ok: false; reason: string };
 
-const JSON_FENCE_PATTERN = /^```(?:json)?\s*([\s\S]*?)\s*```$/i;
+const THINK_BLOCK_PATTERN = /<think\b[^>]*>[\s\S]*?<\/think>/gi;
+const JSON_FENCE_PATTERN = /```\s*(?:json)?\s*/gi;
 
 function formatIssues(error: ZodError): string {
   return error.issues
@@ -19,9 +20,23 @@ function formatIssues(error: ZodError): string {
 }
 
 export function parseStudyPack(raw: string): ParseStudyPackResult {
-  const withoutBom = raw.replace(/^\uFEFF/, "").trim();
-  const fenced = withoutBom.match(JSON_FENCE_PATTERN);
-  const candidate = (fenced?.[1] ?? withoutBom).trim();
+  const stripped = raw
+    .replace(/^\uFEFF/, "")
+    .replace(THINK_BLOCK_PATTERN, "")
+    .replace(JSON_FENCE_PATTERN, "")
+    .trim();
+
+  const firstBrace = stripped.indexOf("{");
+  const lastBrace = stripped.lastIndexOf("}");
+
+  if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+    return {
+      ok: false,
+      reason: "Response did not contain a complete JSON object.",
+    };
+  }
+
+  const candidate = stripped.slice(firstBrace, lastBrace + 1);
 
   let parsed: unknown;
   try {

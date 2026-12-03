@@ -1,135 +1,157 @@
 import { z } from "zod";
 
 import {
+  getErrorStatus,
+  getUserMessage,
+  type ErrorCode,
+} from "@/lib/errors";
+import {
   LLMConfigError,
   LLMHttpError,
   LLMResponseError,
   LLMTimeoutError,
   callLLM,
+  type ModelRole,
 } from "@/lib/llm";
 import { parseStudyPack } from "@/lib/parseStudyPack";
 import { buildPrompt } from "@/lib/prompt";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+// Leave room for a primary attempt, one fallback attempt, and the route's
+// single validation retry before the platform kills the handler.
+export const maxDuration = 300;
 
 const GenerateRequestSchema = z.object({
-  notes: z
-    .string()
-    .trim()
-    .min(50, "Notes must be at least 50 characters.")
-    .max(6000, "Notes must be 6,000 characters or fewer."),
+  notes: z.string().trim().min(50).max(6000),
 });
 
-const INVALID_INPUT_MESSAGE =
-  "Notes must be a string between 50 and 6,000 characters.";
-
-function errorResponse(
-  status: number,
-  code: string,
-  message: string,
-): Response {
-  return Response.json({ error: { code, message } }, { status });
-}
-
-function toErrorResponse(error: unknown): Response {
+function mapErrorCode(error: unknown): ErrorCode {
   if (error instanceof LLMConfigError) {
-    console.error("LLM configuration error:", error.message);
-    return errorResponse(
-      500,
-      "MISCONFIGURED",
-      "The AI service is not configured. Check the server environment variables.",
-    );
+    return "MISCONFIGURED";
   }
 
   if (error instanceof LLMTimeoutError) {
-    console.error("LLM request timed out.");
-    return errorResponse(
-      504,
-      "LLM_TIMEOUT",
-      "The AI service took too long to respond. Please try again.",
-    );
+    return "TIMEOUT";
   }
 
   if (error instanceof LLMHttpError) {
-    console.error(`LLM provider returned HTTP ${error.status}.`);
-
+    // Rejected credentials are a configuration problem, not a transient
+    // upstream outage, so they should not offer a retry.
     if (error.status === 401 || error.status === 403) {
-      return errorResponse(
-        500,
-        "MISCONFIGURED",
-        "The AI service credentials were rejected. Check the server configuration.",
-      );
+      return "MISCONFIGURED";
     }
 
-    return errorResponse(
-      502,
-      "LLM_ERROR",
-      "The AI service could not complete the request. Please try again.",
-    );
+    return "UPSTREAM_UNAVAILABLE";
   }
 
   if (error instanceof LLMResponseError) {
-    console.error("LLM response error:", error.message);
-    return errorResponse(
-      502,
-      "INVALID_MODEL_OUTPUT",
-      "The AI service returned an unusable response. Please try again.",
-    );
+    return "INVALID_MODEL_OUTPUT";
   }
 
-  console.error("Unexpected error while generating a study pack:", error);
-  return errorResponse(
-    500,
-    "INTERNAL_ERROR",
-    "Something went wrong while generating the study pack. Please try again.",
-  );
+  return "UNKNOWN";
 }
 
 export async function POST(request: Request): Promise<Response> {
-  let body: unknown;
+  const startedAt = Date.now();
+  const requestId = globalThis.crypto.randomUUID();
+
+  let status = 500;
+  let errorCode: ErrorCode | null = null;
+  let modelUsed: ModelRole | null = null;
+
+  const buildHeaders = (headers?: HeadersInit): Headers => {
+    const result = new Headers(headers);
+    result.set("x-request-id", requestId);
+    result.set("cache-control", "no-store");
+    return result;
+  };
+
+  const fail = (code: ErrorCode, headers?: HeadersInit): Response => {
+    const { message } = getUserMessage(code);
+    const response = Response.json(
+      { error: { code, message } },
+      { status: getErrorStatus(code), headers: buildHeaders(headers) },
+    );
+
+    status = response.status;
+    errorCode = code;
+    return response;
+  };
+
+  // One structured JSON line per request. Notes, prompts, API keys, and raw
+  // provider responses are deliberately excluded.
+  const logRequest = (): void => {
+    console.log(
+      JSON.stringify({
+        event: "api_request",
+        requestId,
+        route: "/api/generate",
+        status,
+        errorCode,
+        durationMs: Date.now() - startedAt,
+        modelUsed,
+      }),
+    );
+  };
 
   try {
-    body = await request.json();
-  } catch {
-    return errorResponse(400, "INVALID_INPUT", INVALID_INPUT_MESSAGE);
-  }
+    const limit = checkRateLimit(getClientIp(request));
 
-  const input = GenerateRequestSchema.safeParse(body);
+    if (!limit.allowed) {
+      return fail("RATE_LIMITED", {
+        "retry-after": String(limit.retryAfterSeconds),
+      });
+    }
 
-  if (!input.success) {
-    return errorResponse(400, "INVALID_INPUT", INVALID_INPUT_MESSAGE);
-  }
+    let body: unknown;
 
-  const prompt = buildPrompt(input.data.notes);
+    try {
+      body = await request.json();
+    } catch {
+      return fail("INVALID_INPUT");
+    }
 
-  try {
-    let raw = await callLLM(prompt);
+    const input = GenerateRequestSchema.safeParse(body);
+
+    if (!input.success) {
+      return fail("INVALID_INPUT");
+    }
+
+    const prompt = buildPrompt(input.data.notes);
+    const onModelUsed = (role: ModelRole): void => {
+      modelUsed = role;
+    };
+
+    let raw = await callLLM({ ...prompt, onModelUsed });
     let parsed = parseStudyPack(raw);
 
     if (!parsed.ok) {
-      console.error("Model output failed validation; retrying once.");
-
       const retryPrompt = {
         system: prompt.system,
-        user: `${prompt.user}\n\nYour previous response was rejected because it did not match the required JSON schema:\n${parsed.reason}\n\nReturn only a corrected JSON object that fixes every listed problem. Do not include fences or prose.`,
+        user: `${prompt.user}\n\nYour previous response was rejected because it did not match the required JSON schema:\n${parsed.reason}\n\nReturn only a corrected JSON object that fixes every listed problem. Include exactly 5 quiz questions. Do not include fences or prose.`,
       };
 
-      raw = await callLLM(retryPrompt);
+      raw = await callLLM({ ...retryPrompt, onModelUsed });
       parsed = parseStudyPack(raw);
     }
 
+    // Fewer than 5 valid quiz questions (or any other schema mismatch) lands
+    // here as a clean INVALID_MODEL_OUTPUT response instead of a crash.
     if (!parsed.ok) {
-      console.error("Model output still failed validation after retry.");
-      return errorResponse(
-        502,
-        "INVALID_MODEL_OUTPUT",
-        "The AI service did not return a valid study pack. Please try again.",
-      );
+      return fail("INVALID_MODEL_OUTPUT");
     }
 
-    return Response.json(parsed.data);
+    const response = Response.json(parsed.data, {
+      headers: buildHeaders(),
+    });
+
+    status = response.status;
+    errorCode = null;
+    return response;
   } catch (error) {
-    return toErrorResponse(error);
+    return fail(mapErrorCode(error));
+  } finally {
+    logRequest();
   }
 }

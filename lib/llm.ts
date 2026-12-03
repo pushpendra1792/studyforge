@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-const REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = 60_000;
 const ANTHROPIC_VERSION = "2023-06-01";
+const MAX_TOKENS = 2500;
 
 export class LLMConfigError extends Error {
   constructor(message: string) {
@@ -34,9 +35,14 @@ export class LLMResponseError extends Error {
   }
 }
 
+export type ModelRole = "primary" | "fallback";
+
 export type LLMCallInput = {
   system: string;
   user: string;
+  // Lets the caller record which model actually served the request for
+  // structured logging without exposing the model name or any credentials.
+  onModelUsed?: (role: ModelRole) => void;
 };
 
 type Provider = "anthropic" | "openai";
@@ -45,7 +51,9 @@ type LLMConfig = {
   provider: Provider;
   apiKey: string;
   model: string;
+  fallbackModel: string | null;
   baseUrl: string;
+  timeoutMs: number;
 };
 
 type ProviderRequest = {
@@ -70,6 +78,8 @@ const OpenAIResponseSchema = z.object({
     .array(
       z.object({
         message: z.object({
+          // Some providers also return a `reasoning` field. It is
+          // intentionally omitted so only the final answer can be used.
           content: z.string().nullable().optional(),
         }),
       }),
@@ -77,10 +87,29 @@ const OpenAIResponseSchema = z.object({
     .min(1),
 });
 
+function readTimeoutMs(): number {
+  const raw = process.env.LLM_TIMEOUT_MS?.trim();
+
+  if (!raw) {
+    return DEFAULT_TIMEOUT_MS;
+  }
+
+  const value = Number(raw);
+
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new LLMConfigError(
+      "LLM_TIMEOUT_MS must be a positive integer number of milliseconds.",
+    );
+  }
+
+  return value;
+}
+
 function readConfig(): LLMConfig {
   const providerValue = process.env.LLM_PROVIDER?.trim().toLowerCase();
   const apiKey = process.env.LLM_API_KEY?.trim();
   const model = process.env.LLM_MODEL?.trim();
+  const fallbackModel = process.env.LLM_FALLBACK_MODEL?.trim() || null;
   const baseUrlValue = process.env.LLM_BASE_URL?.trim();
 
   const missing: string[] = [];
@@ -125,12 +154,24 @@ function readConfig(): LLMConfig {
     provider: providerValue,
     apiKey,
     model,
+    fallbackModel,
     baseUrl: baseUrlValue.replace(/\/+$/, ""),
+    timeoutMs: readTimeoutMs(),
   };
+}
+
+export function isLLMConfigured(): boolean {
+  try {
+    readConfig();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function buildRequest(
   config: LLMConfig,
+  model: string,
   system: string,
   user: string,
 ): ProviderRequest {
@@ -144,8 +185,8 @@ function buildRequest(
         "anthropic-version": ANTHROPIC_VERSION,
       },
       body: {
-        model: config.model,
-        max_tokens: 2500,
+        model,
+        max_tokens: MAX_TOKENS,
         temperature: 0.2,
         system,
         messages: [{ role: "user", content: user }],
@@ -161,7 +202,8 @@ function buildRequest(
       authorization: `Bearer ${config.apiKey}`,
     },
     body: {
-      model: config.model,
+      model,
+      max_tokens: MAX_TOKENS,
       temperature: 0.2,
       messages: [
         { role: "system", content: system },
@@ -200,6 +242,8 @@ function extractText(provider: Provider, payload: unknown): string {
     );
   }
 
+  // Only choices[0].message.content is valid output. Reasoning fields are
+  // deliberately ignored rather than used as a fallback.
   const text = parsed.data.choices[0]?.message.content?.trim();
 
   if (!text) {
@@ -218,14 +262,26 @@ async function readErrorDetail(response: Response): Promise<string> {
   }
 }
 
-export async function callLLM({
-  system,
-  user,
-}: LLMCallInput): Promise<string> {
-  const config = readConfig();
-  const request = buildRequest(config, system, user);
+function isFallbackEligible(error: unknown): boolean {
+  if (error instanceof LLMTimeoutError) {
+    return true;
+  }
+
+  return (
+    error instanceof LLMHttpError &&
+    (error.status === 429 || error.status >= 500)
+  );
+}
+
+async function callModel(
+  config: LLMConfig,
+  model: string,
+  system: string,
+  user: string,
+): Promise<string> {
+  const request = buildRequest(config, model, system, user);
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), config.timeoutMs);
 
   try {
     const response = await fetch(request.url, {
@@ -257,12 +313,32 @@ export async function callLLM({
   } catch (error) {
     if (controller.signal.aborted) {
       throw new LLMTimeoutError(
-        `The LLM request timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds.`,
+        `The LLM request timed out after ${config.timeoutMs}ms.`,
       );
     }
 
     throw error;
   } finally {
     clearTimeout(timeoutId);
+  }
+}
+
+export async function callLLM({
+  system,
+  user,
+  onModelUsed,
+}: LLMCallInput): Promise<string> {
+  const config = readConfig();
+
+  try {
+    onModelUsed?.("primary");
+    return await callModel(config, config.model, system, user);
+  } catch (error) {
+    if (!config.fallbackModel || !isFallbackEligible(error)) {
+      throw error;
+    }
+
+    onModelUsed?.("fallback");
+    return callModel(config, config.fallbackModel, system, user);
   }
 }

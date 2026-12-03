@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ConceptList } from "@/components/ConceptList";
 import { EmptyState } from "@/components/EmptyState";
@@ -11,17 +11,38 @@ import { MIN_NOTES_LENGTH, NotesForm } from "@/components/NotesForm";
 import { QuizCard } from "@/components/QuizCard";
 import { SummaryCard } from "@/components/SummaryCard";
 import { useStudyPack } from "@/hooks/useStudyPack";
+import { SAMPLE_NOTES } from "@/lib/sampleNotes";
 
 export default function Home() {
   const [notes, setNotes] = useState("");
+  const [announcement, setAnnouncement] = useState("");
   const { state, generate } = useStudyPack();
+  // A ref updates synchronously, unlike state, so two rapid Enter presses
+  // cannot start two requests before the loading UI renders.
+  const submittingRef = useRef(false);
 
   function handleGenerate() {
-    if (state.status === "loading" || notes.trim().length < MIN_NOTES_LENGTH) {
+    if (submittingRef.current || state.status === "loading") {
       return;
     }
 
-    void generate(notes);
+    if (notes.trim().length < MIN_NOTES_LENGTH) {
+      return;
+    }
+
+    submittingRef.current = true;
+    setAnnouncement("");
+
+    void generate(notes).finally(() => {
+      submittingRef.current = false;
+    });
+  }
+
+  function handleUseSampleNotes() {
+    setNotes(SAMPLE_NOTES);
+    setAnnouncement(
+      "Sample notes loaded. Select Generate study pack to continue.",
+    );
   }
 
   return (
@@ -83,14 +104,21 @@ export default function Home() {
             </div>
 
             <p className="sr-only" role="status" aria-live="polite">
-              {state.status === "success" ? "Study pack ready." : ""}
+              {state.status === "success" ? "Study pack ready." : announcement}
             </p>
 
             <div className="mt-4">
               {state.status === "loading" ? (
                 <LoadingState />
               ) : state.status === "error" ? (
-                <ErrorState message={state.message} />
+                <ErrorState
+                  key={state.requestId}
+                  code={state.code}
+                  message={state.message}
+                  retryAfterSeconds={state.retryAfterSeconds}
+                  onRetry={handleGenerate}
+                  onUseSample={handleUseSampleNotes}
+                />
               ) : state.status === "success" ? (
                 <div className="space-y-5">
                   <SummaryCard summary={state.data.summary} />
@@ -98,7 +126,7 @@ export default function Home() {
                   <QuizCard key={state.requestId} quiz={state.data.quiz} />
                 </div>
               ) : (
-                <EmptyState />
+                <EmptyState onUseSample={handleUseSampleNotes} />
               )}
             </div>
           </section>
